@@ -375,6 +375,11 @@ For ``model="moon"`` with the planet comparison, the dictionary also has:
    `Interpreting the Bayes factor`_ before quoting the category.
 :logz_excluded_correction: The (tiny) exact correction for the short-period part of the moon-period
    prior (see `Moon orbit: phase-at-transit coordinates`_).
+:excluded_region: That part's period cut-off ``per_moon_below``, prior mass, posterior share, and the number of
+   posterior draws added for it (``n_samples`` equal-weight, ``n_weighted`` weighted, marked in
+   ``weighted_samples["excluded"]``). The share is negligible whenever the data favour a moon.
+:n_ties, tie_bias: Exact likelihood ties found by the sampler (plateaus; see `Limitations`_). Zero for
+   Pandora fits with free planet parameters.
 :gp_profile, dlogz_conservative: With ``gp_profile=True`` (a GP likelihood): ``gp_profile`` holds ``dlogz`` and
    ``dlogzerr`` with each model at its own GP hyperparameters, ``dlogz_fixed`` (the fit's value), the lnZ and GP of
    each model (``moon``, ``planet``), all evaluated ``candidates``, the ``planet_iterations``, the importance
@@ -716,18 +721,29 @@ These satisfy P_m = P_b / (m + δ) and φ_e = φ_c + (e − e_c) δ for transit 
 Conditions (``moon_phase="auto"`` checks them):
 
 - the per_moon prior has a finite upper bound ≤ the shortest planet period in the per_bary prior;
-- tau_moon ~ Uniform(0, 1).
+- tau_moon ~ Uniform(0, 1);
+- some prior mass lies above the short-period cut-off (below).
 
-**Ω double cover.** With Omega_moon ~ Uniform(lo, lo + 180), the node is sampled on [lo, lo + 360). The
-orbit at Ω + 180° with the phase shifted by half a turn is the same orbit, so the prior is unchanged.
+If one fails, ``moon_phase="auto"`` samples the native period and phase (exact, slower for multi-transit data;
+the reason is in ``sampler.models["moon"].vernier_fallback``), and ``moon_phase=True`` raises an error.
+
+**Ω double cover.** For a circular moon orbit (ecc_moon fixed at 0, the default) with a uniform phase
+(tau_moon ~ Uniform(0, 1)) and Omega_moon ~ Uniform(lo, lo + 180), the node is sampled on [lo, lo + 360). The
+orbit at Ω + 180° with the phase shifted by half a turn gives the same light curve, so the prior is unchanged.
 The sampler no longer sees a boundary at lo and lo + 180. Samples are reported folded back to
-[lo, lo + 180).
+[lo, lo + 180). The shift is not a symmetry of an eccentric orbit (there, Ω + 180° and w_moon + 180° at the
+same phase is), and it changes the prior if the phase is fixed or not uniform on [0, 1); in those cases
+(since 2.2) Ω is sampled on its own range.
 
 **Short periods.** A per_moon prior that starts at 0 includes periods so short that the moon would be
 inside the planet. Pandora treats those moons as unphysical and returns the planet-only light curve.
-Periods below 0.6 × the shortest physical period of the prior box are not sampled. Their prior mass F
-(10⁻³ for the notebook's priors) contributes exactly F · Z_planet, which is added back after the
-planet-only fit.
+Periods below 0.6 × the shortest physical period of the prior box (contact a_m = r_p + r_m at the smallest
+R_star and r_p + r_m and the largest masses) are not sampled. Their prior mass F (2·10⁻⁴ for the notebook's
+priors) contributes exactly F · Z_planet, which is added back after the planet-only fit, together with
+posterior draws for that region (``excluded_region``). Before 2.2 the largest R_star was used, which put the
+cut-off too high for wide R_star priors (0.049 d instead of 0.016 d for R_star in [0.4, 1.2] R_sun): moons at
+periods between the two were left out although Pandora models them. Such moons would have to be denser than
+any known material to survive tides.
 
 Compilation
 ~~~~~~~~~~~
@@ -845,6 +861,13 @@ Limitations
   call then costs about 2× (5) or 2.4× (7) as much. The Bayes-factor inflation without supersampling grows
   with the planet's signal-to-noise, not the moon's. For light curves without a moon it may therefore
   produce false detections near the usual thresholds (not yet tested).
+- **Likelihood plateaus.** Nested sampling assumes that no two points share the same likelihood. On a plateau (a
+  region of positive prior mass with exactly constant likelihood) the volume estimate is wrong and ln Z comes out
+  high by about −f − ln(1 − f) for a plateau holding a fraction f of the volume (Fowlie, Handley & Su 2021, MNRAS 503, 1199; e.g.
+  +0.19 nats for f = 0.53 in a one-dimensional test). The plateau outside the prior (zero likelihood) is handled
+  exactly. Pandora fits have no other plateaus while any planet parameter is free, because the planet-only
+  likelihood of unphysical moons still varies. With all planet parameters fixed, or with a likelihood of your own,
+  check the fit's ``n_ties`` and ``tie_bias`` (the sampler warns) and break the ties with a tiny monotone term.
 - The chain-length check compares ``nsteps`` with ``nsteps / 2``. It detects a chain-length bias that
   changes by more than about 2 ``lz_tol`` per doubling, but not one that stays nearly constant between
   ``nsteps / 2`` and ``nsteps`` before it falls. Such a plateau was found in a 16-dimensional test problem
@@ -863,6 +886,7 @@ References
 - Neal 2003, Annals of Statistics 31, 705 (slice sampling)
 - Higson, Handley, Hobson & Lasenby 2019, Statistics and Computing, arXiv:1704.03459 (merging runs, errors)
 - Fowlie, Handley & Su 2020, MNRAS 497, 5256 (insertion-index test)
+- Fowlie, Handley & Su 2021, MNRAS 503, 1199 (nested sampling with plateaus)
 - Karamanis & Beutler 2021, Statistics and Computing, arXiv:2002.06212 (ensemble slice sampling)
 - Kipping 2013, MNRAS 435, 2152 (limb-darkening parametrisation)
 - Kass & Raftery 1995, JASA 90, 773 (Bayes factors)

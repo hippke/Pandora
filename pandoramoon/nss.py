@@ -520,6 +520,27 @@ def insertion_test(ranks, m, nlive, seed=0):
                 mean=float(u.mean()), z=z)
 
 
+def _plateau_ties(dU, dL, nlive):
+    """likelihood ties: consecutive dead points at different positions with exactly the same finite log L (a plateau
+    of the likelihood above the LOGZERO one, which init_reject handles). Nested sampling assumes a continuous
+    likelihood; on a plateau holding a fraction f of the remaining prior volume, ln Z comes out high by about
+    -f - ln(1 - f) (Fowlie, Handley & Su 2021, MNRAS 503, 1199; e.g. f = 0.53: +0.22). Pandora's fits have no such
+    plateaus while any planet parameter is free (the planet-only likelihood of unphysical moons still varies). Returns
+    (number of ties, the bias estimate with f ~ ties / n_live); warns if the ties hold more than ~1 % of the volume."""
+    if len(dL) < 2:
+        return 0, 0.0
+    same = (dL[1:] == dL[:-1]) & (dL[1:] > PLATEAU) & np.any(dU[1:] != dU[:-1], axis=1)
+    n = int(same.sum())
+    f = min((n + 1) / nlive, 0.999) if n else 0.0
+    bias = float(-f - math.log(1.0 - f)) if n else 0.0
+    if n >= max(10, 0.01 * nlive):
+        import warnings
+        warnings.warn("nss: the likelihood has plateaus (exactly tied log L at different points; see the run's n_ties "
+                      "and tie_bias): ln Z is biased high by about tie_bias nats (Fowlie et al. 2021). Break the ties, "
+                      "e.g. with a tiny strictly monotone term.", stacklevel=3)
+    return n, bias
+
+
 def run(ll_u, ndim, wrapped=None, nlive=1000, nsteps=None, K=None, k=1, frac_remain=0.01,
         max_iter=10_000_000, seed=1, scale0=1.0, threads=None, nbsub=2000, dirs="pairs",
         recluster=0.25, kpair=4, stop=None, data=None, init_reject=True,
@@ -591,7 +612,8 @@ def run(ll_u, ndim, wrapped=None, nlive=1000, nsteps=None, K=None, k=1, frac_rem
     pos = (rng.uniform() + np.arange(nsamp)) / nsamp
     samples = dU[np.searchsorted(cw, pos)]
     insd = insertion_test(ins, nlive - k, nlive, seed)
-    return dict(seed=int(seed), nlive=int(nlive), k=int(k), ins_u=((ins + np.random.default_rng(seed + 11).uniform(size=len(ins))) / (nlive - k + 1)
+    n_ties, tie_bias = _plateau_ties(dU, dL, nlive)
+    return dict(n_ties=n_ties, tie_bias=tie_bias, seed=int(seed), nlive=int(nlive), k=int(k), ins_u=((ins + np.random.default_rng(seed + 11).uniform(size=len(ins))) / (nlive - k + 1)
                                        ).astype(np.float32), mix=mix, insertion=insd, logz=logz, logzerr=math.sqrt(max(H, 0.0) / nlive), H=H, ncall=int(ncall) + ninit, niter=int(it),
                 wall=t2 - t0, wall_init=t1 - t0, samples_u=samples, ess=ess, dead_u=dU, dead_L=dL, logw=dlogw,
                 maxL=float(dL.max()), final_scale=scale, expand_rate=exp_rate,

@@ -34,6 +34,9 @@ Tests:
      < 1/10 of the calls; a failed check falls back to the nested fit.
   T14 (2026-10-14) a/R* prior: default_priors' wide default; with a wrong narrow prior a false moon and the
      prior-edge warning, with the new default neither.
+  T15 (2.2, BUGS.md #35-#39) the vernier cut-off is a lower bound (smallest R_star); per_moon priors near or below
+     it work or fall back to native coordinates; the node-phase double cover only for circular orbits with a uniform
+     phase; nss.run reports likelihood plateaus (n_ties, tie_bias).
   T12 (Round 22) the search API: resample_likelihood = a directly supersampled Likelihood; NestedSampler
      supersampling="auto" (30-min data -> 5 sub-exposures) and None; default_priors gives valid models; detect()
      flags the injected moon (candidate, jackknife passed) and not a planet-only light curve; the jackknife of two
@@ -575,6 +578,64 @@ def t6(like):
         shutil.rmtree(d, ignore_errors=True)
 
 
+def t15(like):
+    """2.2 (BUGS.md #35-#39): vernier cut-off at the smallest R_star, alias-table guard, double-cover contract, ties"""
+    import warnings
+    from pandoramoon import nss
+    from pandoramoon.constants import G, DAY
+    rsum, M = 0.07 + 0.01, 2.5e27 + 1e27
+    p_true = 2 * math.pi * math.sqrt((rsum * 0.4 * R_SUN) ** 3 / (G * M)) / DAY      # contact at the smallest R_star
+    m = S._Model(like, PRIORS, "moon", "auto", 0.0)
+    check(m.moon_phase and abs(m.p_lo - 0.6 * p_true) < 1e-12 * p_true,
+          f"T15 cut-off p_lo {m.p_lo:.5f} d = 0.6 x the contact period at the smallest R_star ({p_true:.5f} d)")
+    # a moon between the old cut-off (0.049 d) and the contact period is modelled (not culled) and now sampled
+    par = pandora.model_params()
+    for k, v in dict(u1=0.4, u2=0.2, R_star=0.4 * R_SUN, per_bary=365.25, a_bary=215, r_planet=0.07, b_bary=0.3,
+                     w_bary=0.0, ecc_bary=0.0, ecc_moon=0.0, w_moon=0.0, t0_bary_offset=0.0,
+                     t0_bary=11, M_planet=2.5e27, r_moon=0.05, per_moon=0.045, tau_moon=0.3, Omega_moon=40, i_moon=85,
+                     M_moon=1e27, epoch_distance=365.25, supersampling_factor=1, occult_small_threshold=0.01,
+                     hill_sphere_threshold=1.2).items():
+        setattr(par, k, v)
+    fm = pandora.moon_model(par).light_curve(np.linspace(10.4, 11.6, 801))[2]
+    check(fm.min() < 1 - 1e-3 and m.p_lo < 0.045,
+          f"T15 a moon at P 0.045 d (R_star 0.4 R_sun, not in contact) has a {1e6 * (1 - fm.min()):.0f} ppm signal and "
+          f"lies above the cut-off")
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        m3 = S._Model(like, dict(PRIORS, per_moon=Uniform(0, 0.03)), "moon", "auto", 0.0)
+        m9 = S._Model(like, dict(PRIORS, per_moon=Uniform(0, 0.009)), "moon", "auto", 0.0)
+    try:
+        S._Model(like, dict(PRIORS, per_moon=Uniform(0, 0.009)), "moon", True, 0.0)
+        raised = False
+    except ValueError:
+        raised = True
+    check(m3.moon_phase and not m9.moon_phase and m9.vernier_fallback and raised,
+          "T15 per_moon ~ U(0, 0.03): moon-phase coordinates (was IndexError); U(0, 0.009), all below the cut-off: "
+          "native coordinates with 'auto', ValueError with moon_phase=True")
+    cases = dict(circular=({}, True), ecc_fixed=(dict(ecc_moon=0.15), False), ecc_free=(dict(ecc_moon=Uniform(0, 0.3)), False),
+                 tau_fixed=(dict(tau_moon=0.3), False), tau_half=(dict(tau_moon=Uniform(0, 0.5)), False))
+    got = {k: S._Model(like, dict(PRIORS, **o), "moon", "auto", 0.0).double_cover is not None for k, (o, _) in cases.items()}
+    check(all(got[k] == e for k, (_, e) in cases.items()),
+          f"T15 node-phase double cover only for circular orbits with a uniform phase: {got}")
+    from numba import njit
+    d = 0.5268171167491106
+
+    @njit
+    def ll_plateau(u):
+        return 0.0 if u[0] < d else 5.0 + math.log((1.0 + u[0]) / 2.0)
+
+    @njit
+    def ll_slope(u):
+        return 1e-6 * u[0] if u[0] < d else 5.0 + math.log((1.0 + u[0]) / 2.0)
+    with warnings.catch_warnings(record=True) as w:
+        warnings.simplefilter("always")
+        rp = nss.run(ll_plateau, 1, nlive=1000, seed=1, threads=1)
+        rs = nss.run(ll_slope, 1, nlive=1000, seed=1, threads=1)
+    check(rp["n_ties"] > 300 and 0.1 < rp["tie_bias"] < 0.5 and rs["n_ties"] == 0 and len(w) == 1,
+          f"T15 likelihood plateau detected: n_ties {rp['n_ties']}, tie_bias {rp['tie_bias']:.2f} (lnZ error "
+          f"{rp['logz'] - 4.13430028315:+.2f}); sloped control n_ties {rs['n_ties']}; warnings {len(w)}")
+
+
 if __name__ == "__main__":
     like = make_data()
     t1(like)
@@ -592,5 +653,6 @@ if __name__ == "__main__":
         t13(like)
         t14()
     t8(like)
+    t15(like)
     print(f"\n{'OK' if not FAIL else 'FAILED'}: {len(FAIL)} failing")
     sys.exit(1 if FAIL else 0)

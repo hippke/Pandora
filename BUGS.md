@@ -927,7 +927,84 @@ of the arc end points). `eclipse()` at the example geometry is now continuous (d
 outward by 1e-6 relative: 1.2e-9 apart). Pinned by `test_er_fast_near_tangency` (the example geometry, also compiled with
 fastmath, and 45 of its 400 band draws fail before the fix).
 
+## 35. Moon-phase coordinates: short-period cut-off from the largest R_star, not a lower bound - FIXED
+
+Severity: low for published results (moons with periods of about an hour), but the sampled prior was not exactly the
+user's. Reported by an independent reviewer (2026-12).
+Location: `pandoramoon/sampling.py`, `_Model` (cut-off p_lo of the moon-phase coordinates); `reparam.min_physical_period`
+Fixed in: "Pandora 2.2: vernier cut-off, alias-table guard, double-cover contract, excluded-region posterior, tie check"
+
+For a per_moon prior that starts at 0, periods below p_lo = 0.6 x the contact period (a_m = r_p + r_m) are not
+sampled. Their likelihood is assumed to be the planet-only one, and their prior mass F is added back as F * Z_planet.
+That is exact only if every moon of the prior box is in contact below p_lo. The contact period grows as R_star^1.5,
+but it was evaluated at the LARGEST R_star of the prior. The factor 0.6 covers this only for R_min / R_max >= 0.71.
+For the paper's benchmark priors (R_star 0.4-1.2 R_sun) the cut-off was 0.049 d, against the true bound 0.016 d.
+Example: R_star 0.4 R_sun, r_p 0.07, r_m 0.05, M 3.5e27 kg, P_m 0.045 d is not in contact (contact 0.029 d), and
+Pandora models a 3000 ppm moon signal for it, but the sampler excluded it. Such moons would need a density of about
+19 g/cm^3 (rigid) to 136 g/cm^3 (fluid) to survive tides. Fix: the smallest R_star (and r_p + r_m, the largest
+masses). For a Normal R_star prior that reaches 0 within 12 sigma, the 1e-15 quantile is used. The orbit-count table
+grows (C0: m up to 38990 instead of 7405), but it holds < 0.1 % of the proposal mass, so the cost is unchanged.
+`examples/firstlook` had the same error; its per_moon_lo default is now computed (None).
+
+## 36. Moon-phase coordinates: empty alias table (IndexError) or no prior mass above the cut-off - FIXED
+
+Severity: low (crash or a fit without any valid point for per_moon priors ending near the cut-off)
+Location: `pandoramoon/sampling.py`, `_Model`
+Reported by an independent reviewer (2026-12).
+
+With p_lo >= P_max, the table of orbit counts was empty (`CDF[-1]` raised IndexError, e.g. per_moon ~ U(0, 0.03) with
+the benchmark priors). Alternatively it was non-empty with zero prior mass above p_lo (P_max 0.0493). Now
+`_Model._vernier_bounds` checks the cut-off and the retained prior mass, and the orbit-count range. If it fails,
+`moon_phase="auto"` samples the native period and phase (warning; the reason is in `model.vernier_fallback`), and
+`moon_phase=True` raises a ValueError. The same holds for a prior that allows a star or a moon of almost zero size.
+
+## 37. Node-phase double cover applied to eccentric orbits and to fixed or non-uniform phases - FIXED
+
+Severity: medium for such fits (wrong evidence and Omega / tau posteriors); none of the documented or published fits
+are affected (circular moons, tau ~ U(0, 1)). Reported by an independent reviewer (2026-12).
+Location: `pandoramoon/sampling.py`, `_Model` (Omega_moon on [lo, lo + 360), folded in `to_params`)
+
+(Omega, tau) and (Omega + 180, tau + 1/2) give the same light curve only for a circular moon orbit. With ecc_moon 0.15,
+(42 deg, 0.13) and (222 deg, 0.63) differed by up to 2911 ppm. For e > 0 the symmetry is (Omega + 180, w_moon + 180)
+at the same tau (identical to 2e-10 ppm). The double cover also changed the prior when tau_moon was fixed or not
+U(0, 1): with tau fixed at 0.3 the fit sampled a 50/50 mixture of tau = 0.3 and 0.8. It was used whenever the Omega
+prior was 180 deg wide. Fix: only for ecc_moon fixed at 0 and a uniform phase (tau ~ U(0, 1) or the moon-phase
+coordinates); otherwise Omega is sampled on its own range.
+
+## 38. Excluded short periods: the evidence was restored, the posterior was not - FIXED
+
+Severity: low (posterior only; the evidence and Bayes factor were correct)
+Location: `pandoramoon/sampling.py`, `NestedSampler.run`
+Reported by an independent reviewer (2026-12).
+
+The prior mass F below p_lo (#35) was added to the evidence as F * Z_planet, but no posterior draws were added for
+it. Its posterior share is F Z_planet / Z_moon, which is negligible when the data favour a moon (C0: 1e-61). For a
+light curve without a moon it is not negligible: 1.5 % at dlnZ = -4.4 (2.2 cut-off), about 8 % with the cut-off of
+2.1. Now `_add_excluded_posterior` adds them: planet-only posterior draws with the other parameters from their
+priors and per_moon from its prior below p_lo. Equal-weight samples get about share / (1 - share) x n of them, and
+the weighted samples get the planet fit's points marked `weighted_samples["excluded"]`. `results["excluded_region"]`
+reports the share. Verified on a no-moon fit: weighted mass below p_lo = the share, 3084 of 203084 samples.
+
+## 39. Nested sampling on likelihood plateaus: ln Z biased high, silently - FIXED (diagnostic)
+
+Severity: none for Pandora fits with any free planet parameter (no exact ties); up to ~0.2 nats for a user
+likelihood with a plateau. Reported by an independent reviewer (2026-12).
+Location: `pandoramoon/nss.py`, `run`
+
+The LOGZERO plateau outside the prior is handled exactly (rejection init, SAMPLING_REVIEW B1). A plateau at a finite
+likelihood is not handled. With L = 1 on [0, d), d = 0.5268, and L = e^5 (1 + x) / 2 above, lnZ came out +0.18 ...
++0.21 high at 2000 live points (exact 4.13430028315). This is the bias of Fowlie, Handley & Su 2021,
+-f - ln(1 - f) = +0.22. A control with a slope of 1e-6 on the plateau is unbiased. `nss.run` now counts exact ties
+of distinct dead points (`n_ties`) and estimates the bias (`tie_bias`). It warns if the ties hold more than ~1 % of
+the volume. The fit results carry both values. The plateau test now reports n_ties 1084, tie_bias 0.24, and the
+slope control 0.
+
 ## Known limitations (documented, not bugs)
+
+- Eccentric moon orbits: the model is discontinuous at ecc_moon = 0 when w_moon != 0. The circular branch ignores
+  w_moon, and the eccentric one counts tau from the periapsis (w_moon 30 deg: 3300 ppm between e = 0 and e = 1e-9).
+  A prior on ecc_moon that includes 0 is unaffected (measure zero), but a fit with ecc_moon fixed at 0 and one with
+  a free ecc_moon use different phase conventions.
 
 - `eclipse()` jumps by T4's gradient term at er -> 1 on the stellar limb:
   the term is skipped only for er == 1 exactly, and a limb moon almost

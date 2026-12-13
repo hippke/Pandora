@@ -1,6 +1,6 @@
 # Pandora tests
 
-Regression, unit and sampler tests of Pandora 2.0 (`pandoramoon`). They run against the **installed** package, so
+Regression, unit and sampler tests of Pandora 2.x (`pandoramoon`). They run against the **installed** package, so
 they test a PyPI release (`pip install pandoramoon`) as well as a checkout (`pip install -e ..`, or
 `PANDORA_PATH=/path/to/Pandora`).
 

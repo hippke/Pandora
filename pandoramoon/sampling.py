@@ -27,9 +27,10 @@ Design (SAMPLING.md Round 15):
 - Moon fits sample the moon's period and phase in the phase-at-transit coordinates (REPARAMETRIZATION.md)
   by default, with an exact weight: the prior, evidence and posterior are those of the user's parameters.
   This needs a per_moon prior with an upper bound <= the planet period and tau_moon ~ Uniform(0, 1);
-  otherwise (or with moon_phase=False) the native parameters are sampled. Omega_moon ~ Uniform(lo, lo + 180)
-  is sampled on a periodic double cover (Omega + 180 deg with the phase + 1/2 is the same orbit) and
-  reported folded.
+  otherwise (or with moon_phase=False, or if no prior mass is left above the short-period cut-off) the native
+  parameters are sampled. For a circular moon orbit (ecc_moon fixed at 0) with a uniform phase,
+  Omega_moon ~ Uniform(lo, lo + 180) is sampled on a periodic double cover (Omega + 180 deg with the phase + 1/2
+  is the same light curve) and reported folded; otherwise Omega is sampled on its own range.
 - The sampler is pandoramoon.nss.fit (independent compiled runs on all cores, merged, self-checking). The
   compiled likelihood takes the data and prior constants as an argument: it is compiled once per process
   and reused for every fit and data set.
@@ -422,13 +423,32 @@ class _Model:
                 base[IDX[{"q1": "u1", "q2": "u2"}.get(k, k)]] = v
         # moon-phase coordinates?
         mp = False
+        vb = None
+        self.vernier_fallback = None              # why the native coordinates are sampled although moon_phase is on
         if model == "moon" and moon_phase:
             pm, tau = spec["per_moon"], spec["tau_moon"]
             mp = (isinstance(pm, Prior) and isinstance(tau, Uniform) and tau.lo == 0.0 and tau.hi == 1.0)
             if moon_phase is True and not mp:
                 raise ValueError("moon_phase=True needs a per_moon prior and tau_moon = Uniform(0, 1) "
                                  "(use moon_phase='auto' or False to sample the native parameters)")
+            if mp:
+                vb = self._vernier_bounds(spec)
+                if isinstance(vb, str):           # no certified cut-off / no retained prior mass: native coordinates
+                    if moon_phase is True:
+                        raise ValueError(f"moon_phase=True: {vb} (use moon_phase='auto' or False)")
+                    import warnings
+                    warnings.warn(f"moon-phase coordinates not used: {vb}; the native moon period and phase are "
+                                  "sampled (exact, but slower for multi-transit data)", stacklevel=3)
+                    self.vernier_fallback = vb
+                    mp, vb = False, None
         self.moon_phase = mp
+        # node-phase double cover (Omega, tau) ~ (Omega + 180, tau + 1/2): an exact symmetry of the light curve only
+        # for a circular moon orbit (ecc_moon fixed at 0), and it preserves the prior only if tau is uniform on
+        # [0, 1) (tau ~ Uniform(0, 1) or the moon-phase coordinates). Otherwise Omega is sampled on its own range.
+        ecc_m = spec.get("ecc_moon", 0.0)
+        tau_s = spec.get("tau_moon")
+        cover_ok = (model == "moon" and not isinstance(ecc_m, Prior) and float(ecc_m) == 0.0
+                    and (mp or (isinstance(tau_s, Uniform) and tau_s.lo == 0.0 and tau_s.hi == 1.0)))
         cube, wrapped = [], []                    # names of the cube coordinates, periodic flags
         nat_p, nat_c, nat_k, nat_par = [], [], [], []
         self.double_cover = None
@@ -460,7 +480,7 @@ class _Model:
             p = IDX[{"q1": "u1", "q2": "u2"}.get(k, k)]
             par = list(v.par())
             per = False
-            if k == "Omega_moon" and isinstance(v, Uniform) and abs((v.hi - v.lo) - 180.0) < 1e-9:
+            if k == "Omega_moon" and isinstance(v, Uniform) and abs((v.hi - v.lo) - 180.0) < 1e-9 and cover_ok:
                 par = [v.lo, v.lo + 360.0, 0.0, 0.0]          # periodic double cover, reported folded
                 per = True
                 self.double_cover = v.lo
@@ -479,39 +499,9 @@ class _Model:
         self.F_excluded = 0.0
         if mp:
             pm = spec["per_moon"]
-            plo_s, p_max = pm.support() if not isinstance(pm, Normal) else (max(pm.lo, 0.0), pm.hi)
-            if not (np.isfinite(p_max) and p_max > 0 and plo_s >= 0):
-                raise ValueError("per_moon prior: need a support within (0, P_max] with finite P_max")
-            pb = spec["per_bary"]
-            pb_min, pb_max = (pb.support() if isinstance(pb, Prior) else (pb, pb))
-            pb_min = max(pb_min, 1e-9)
-            if p_max > pb_min:
-                raise ValueError(f"per_moon prior reaches {p_max} d > the shortest planet period {pb_min} d; the "
-                                 "moon-phase coordinates need per_moon <= per_bary (use moon_phase=False)")
-
-            def hi_of(k):
-                v = spec[k]
-                return v.support()[1] if isinstance(v, Prior) else v
-
-            def lo_of(k):
-                v = spec[k]
-                return v.support()[0] if isinstance(v, Prior) else v
-            p_phys = min_physical_period(hi_of("R_star"), max(lo_of("r_planet"), 0) + max(lo_of("r_moon"), 0),
-                                         hi_of("M_planet") + hi_of("M_moon"))
-            if plo_s > 0:
-                p_lo = plo_s
-            else:
-                # below p_lo every moon of the prior box is unphysical (a_m < r_p + r_m): its likelihood is the
-                # planet-only one, so that prior mass F is added back exactly with the planet fit's evidence
-                p_lo = 0.6 * p_phys
-                if not p_lo > 0:
-                    raise ValueError("per_moon prior starting at 0 needs r_planet + r_moon > 0 in the prior box")
-                self.F_excluded = float(np.exp(_logcdf_np(pm, p_lo)))
+            p_max, p_lo, M_MIN, M_MAX = vb["p_max"], vb["p_lo"], vb["M_MIN"], vb["M_MAX"]
+            self.F_excluded = vb["F_excluded"]
             self.p_lo = p_lo
-            M_MIN = max(1, int(math.floor(pb_min / p_max)))
-            M_MAX = int(math.ceil(pb_max / p_lo))
-            if M_MAX - M_MIN > 50_000_000:
-                raise ValueError("per_moon / per_bary prior range too wide for the moon-phase coordinates")
             ms = np.arange(M_MIN, M_MAX + 1, dtype=np.float64)
             qm = 1.0 / ms - 1.0 / (ms + 1.0)
             Qs = float(qm.sum())
@@ -546,6 +536,62 @@ class _Model:
             g = like.gp_tables
             self.D = self.D + (g[0], g[1], g[2], g[3], g[4], g[5], g[6], float(g[7]), float(g[8]))
             self.ll = _loglike_gp
+
+    @staticmethod
+    def _vernier_bounds(spec):
+        """integer range and cut-off of the moon-phase coordinates (paper App. "Bounds on the integer orbit count").
+        Returns a dict (p_max, p_lo, M_MIN, M_MAX, F_excluded) or, if the coordinates cannot be used exactly, a string
+        with the reason (the caller then samples the native moon period and phase).
+
+        p_lo: for a per_moon prior that starts at 0, 0.6 x the shortest period at which a moon can be outside the planet
+        somewhere in the prior box: contact a_m = r_p + r_m (R_star units) at the SMALLEST R_star and r_p + r_m and the
+        largest total mass (the contact period grows as R_star^1.5). Below p_lo every moon of the prior box is
+        unphysical, its likelihood is the planet-only one, and its prior mass F is added back as F * Z_planet (with
+        posterior draws, NestedSampler.run). Before 2.2 the largest R_star was used, which is not a lower bound when
+        R_star varies (e.g. R_star in [0.4, 1.2] R_sun: 0.049 d instead of 0.016 d)."""
+        pm = spec["per_moon"]
+        plo_s, p_max = pm.support() if not isinstance(pm, Normal) else (max(pm.lo, 0.0), pm.hi)
+        if not (np.isfinite(p_max) and p_max > 0 and plo_s >= 0):
+            raise ValueError("per_moon prior: need a support within (0, P_max] with finite P_max")
+        pb = spec["per_bary"]
+        pb_min, pb_max = (pb.support() if isinstance(pb, Prior) else (pb, pb))
+        pb_min = max(pb_min, 1e-9)
+        if p_max > pb_min:
+            raise ValueError(f"per_moon prior reaches {p_max} d > the shortest planet period {pb_min} d; the "
+                             "moon-phase coordinates need per_moon <= per_bary (use moon_phase=False)")
+
+        def hi_of(k):
+            v = spec[k]
+            return v.support()[1] if isinstance(v, Prior) else v
+
+        def lo_of(k):
+            v = spec[k]
+            if isinstance(v, Normal):
+                lo = v.support()[0]
+                if not lo > 0:                    # truncated at 0 within 12 sigma: the 1e-15 quantile (positive)
+                    lo = max(lo, float(_ppf_np(v, np.array([1e-15]))[0]))
+                return lo
+            return v.support()[0] if isinstance(v, Prior) else v
+        F = 0.0
+        if plo_s > 0:
+            p_lo = plo_s
+        else:
+            R_lo, rsum = lo_of("R_star"), max(lo_of("r_planet"), 0) + max(lo_of("r_moon"), 0)
+            if not (R_lo > 0 and rsum > 0):
+                return ("the per_moon prior starts at 0 and the prior box allows moons of zero size or a star of zero "
+                        "radius, so no period cut-off is certified")
+            p_lo = 0.6 * min_physical_period(R_lo, rsum, hi_of("M_planet") + hi_of("M_moon"))
+            F = float(np.exp(_logcdf_np(pm, p_lo)))
+        if not (p_lo < p_max and 1.0 - F > 1e-9):
+            return (f"the whole per_moon prior lies below the cut-off p_lo = {p_lo:.5g} d (every moon of the prior "
+                    f"box is inside the planet), so no prior mass is left for the moon-phase coordinates")
+        M_MIN = max(1, int(math.floor(pb_min / p_max)))
+        M_MAX = int(math.ceil(pb_max / p_lo))
+        if M_MAX - M_MIN > 50_000_000:
+            return (f"the orbit-count range {M_MIN}..{M_MAX} (per_bary / per_moon, cut-off p_lo = {p_lo:.3g} d) is "
+                    "too wide for the moon-phase coordinates; a prior that allows a star or moons of almost zero size "
+                    "has no useful cut-off")
+        return dict(p_max=float(p_max), p_lo=float(p_lo), M_MIN=M_MIN, M_MAX=M_MAX, F_excluded=F)
 
     @staticmethod
     def _ld_p_inside(spec, ld_mode, ld_par, n=4_000_000):
@@ -660,7 +706,7 @@ def _jsonable(x):
 
 _RUN_SCALARS = ("seed", "nlive", "logz", "logzerr", "H", "ncall", "niter", "wall", "wall_init", "ess", "maxL",
                 "final_scale", "expand_rate", "nrecluster", "dirs",
-                "insertion", "logx0", "init_acc", "init_draws", "n_plateau", "nstuck", "nmaxexp",
+                "insertion", "logx0", "init_acc", "init_draws", "n_plateau", "nstuck", "nmaxexp", "n_ties", "tie_bias",
                 "k", "nsteps", "device")          # k: points replaced per iteration (nss.merge_weights needs it)
 
 
@@ -852,7 +898,8 @@ def _fit_model(m, nss_kw, store, resume_mode, settings_hash, verbose, label, max
         sampled_coordinates=list(m.cube_names), priors_truncated=dict(m.truncated),
         n_weighted_all=int(n_weighted_all),
         run_logz=[float(q["logz"]) for q in runs], run_logzerr=[float(q["logzerr"]) for q in runs],
-        run_maxL=[float(q["maxL"]) for q in runs])
+        run_maxL=[float(q["maxL"]) for q in runs], n_ties=int(sum(q.get("n_ties", 0) for q in runs)),
+        tie_bias=float(np.mean([q.get("tie_bias", 0.0) for q in runs])))
     # wall / ncall: this session; wall_total / ncall_total: all sessions of this fit (resume="resume" reuses stored
     # runs: then wall ~ 0 and ncall = 0, and the totals say what the fit cost)
     res.update(wall_total=acc["base_wall"] + wall, ncall_total=acc["base_ncall"] + int(r["ncall"]),
@@ -969,6 +1016,54 @@ def _fit_model_is(m, nss_kw, verbose, label, max_weighted=None):
     return res, r
 
 
+def _add_excluded_posterior(m, res, pl, share, seed):
+    """add the posterior of the excluded short-period region (per_moon < m.p_lo, prior mass F) to the moon results.
+    There every moon of the prior box is inside the planet, the likelihood is the planet-only one, and the posterior
+    is the planet-only posterior times the prior of the other parameters, with per_moon from its prior below p_lo.
+    share = F Z_planet / Z_moon is its posterior mass. Equal-weight samples: about share / (1 - share) x n draws are
+    appended (random rounding: usually none when the data favour a moon); weighted samples: the planet fit's
+    weighted points, weights x share (the others x (1 - share)), marked in weighted_samples["excluded"] (they have
+    no unit-cube coordinates: upoints NaN)."""
+    names, pn = res["paramnames"], pl["paramnames"]
+    rng = np.random.default_rng(int(seed) + 977)
+    F = m.F_excluded
+
+    def fill(P):
+        P = np.asarray(P, dtype=np.float64).reshape(-1, len(pn))
+        out = np.empty((len(P), len(names)))
+        for j, k in enumerate(names):
+            if k in pn:
+                out[:, j] = P[:, pn.index(k)]
+            elif k == "per_moon":
+                out[:, j] = _ppf_np(m.spec[k], rng.uniform(size=len(P)) * F)
+            else:
+                out[:, j] = _ppf_np(m.spec[k], rng.uniform(size=len(P)))
+        return out
+    n = len(res["samples"])
+    n_x = int(math.floor(n * share / max(1.0 - share, 1e-300) + rng.uniform())) if share < 1.0 else n
+    if n_x > 0 and len(pl["samples"]) > 0:
+        add = fill(np.asarray(pl["samples"])[rng.integers(len(pl["samples"]), size=n_x)])
+        S = np.vstack([res["samples"], add])
+        res["samples"] = S[rng.permutation(len(S))]
+        res["posterior"] = _summary(res["samples"], names)
+    ws = res["weighted_samples"]
+    ex = np.zeros(len(ws["weights"]), dtype=bool)
+    n_w = 0
+    if share > 1e-9:
+        pw = pl["weighted_samples"]
+        n_w = len(pw["weights"])
+        U = np.asarray(ws["upoints"])
+        ws = dict(upoints=np.vstack([U, np.full((n_w, U.shape[1]), np.nan)]),
+                  points=np.vstack([ws["points"], fill(pw["points"])]),
+                  weights=np.concatenate([(1.0 - share) * np.asarray(ws["weights"]), share * np.asarray(pw["weights"])]),
+                  logl=np.concatenate([ws["logl"], pw["logl"]]))
+        ex = np.concatenate([ex, np.ones(n_w, dtype=bool)])
+    ws["excluded"] = ex
+    res["weighted_samples"] = ws
+    res["excluded_region"] = dict(per_moon_below=float(m.p_lo), prior_mass=float(F), posterior_share=float(share),
+                                  n_samples=int(max(n_x, 0)), n_weighted=int(n_w))
+
+
 def _write_results(path, res, priors_repr):
     os.makedirs(os.path.join(path, "info"), exist_ok=True)
     os.makedirs(os.path.join(path, "chains"), exist_ok=True)
@@ -984,7 +1079,8 @@ def _write_results(path, res, priors_repr):
                comments="")
     ws = res["weighted_samples"]
     np.savez_compressed(os.path.join(path, "chains", "weighted_post.npz"), names=np.array(names), points=ws["points"],
-                        upoints=ws["upoints"], weights=ws["weights"], logl=ws["logl"])
+                        upoints=ws["upoints"], weights=ws["weights"], logl=ws["logl"],
+                        excluded=ws.get("excluded", np.zeros(len(ws["weights"]), dtype=bool)))
 
 
 def _data_hash(like):
@@ -1208,10 +1304,12 @@ class NestedSampler:
             m = self.models["moon"]
             if m.F_excluded > 0:
                 # the excluded short-period part of the per_moon prior (all moons unphysical: planet-only
-                # likelihood) contributes F * Z_planet exactly
-                lz = float(np.logaddexp(res["logz"], math.log(m.F_excluded) + pl["logz"]))
+                # likelihood) contributes F * Z_planet exactly, to the evidence and to the posterior
+                lzx = math.log(m.F_excluded) + pl["logz"]
+                lz = float(np.logaddexp(res["logz"], lzx))
                 res["logz_excluded_correction"] = lz - res["logz"]
                 res["logz"] = lz
+                _add_excluded_posterior(m, res, pl, math.exp(lzx - lz), self.seed)
             res["planet"] = pl
             res["dlogz"] = res["logz"] - pl["logz"]
             res["dlogzerr"] = float(math.hypot(res["logzerr"], pl["logzerr"]))
@@ -1280,10 +1378,11 @@ class NestedSampler:
         def is_logz(r, mname, g):
             """ln Z(g) - ln Z(fit) for model mname by importance sampling of r's weighted samples, and the ESS"""
             ws = r["weighted_samples"]
-            w = np.asarray(ws["weights"], dtype=np.float64)
+            keep = ~np.asarray(ws.get("excluded", np.zeros(len(ws["weights"]), dtype=bool)))   # sampled region only
+            w = np.asarray(ws["weights"], dtype=np.float64)[keep]
             ti, w = _thin(w / w.sum(), n_is, seed=2)
             w = w / w.sum()
-            U = np.ascontiguousarray(np.asarray(ws["upoints"])[ti])
+            U = np.ascontiguousarray(np.asarray(ws["upoints"])[keep][ti])
             m = self.models[mname]
             tb = like_of(g).gp_tables
             D1 = tuple(m.D[:24]) + (tb[0], tb[1], tb[2], tb[3], tb[4], tb[5], tb[6], float(tb[7]), float(tb[8]))

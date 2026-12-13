@@ -32,16 +32,19 @@ LOGZERO = -1e300      # log L' outside the original prior (P_m > p_max); finite 
 from pandoramoon.constants import G, DAY  # noqa: E402  (physics.cfg)
 
 
-def min_physical_period(R_star_max, rsum_min, M_total_max):
-    """shortest moon period [d] that is physical somewhere in the prior box (Pandora:
-    a_m >= r_p + r_m in R_star units): a = rsum_min * R_star_max [m], M = M_total_max [kg]"""
-    a = rsum_min * R_star_max
+def min_physical_period(R_star_min, rsum_min, M_total_max):
+    """shortest moon period [d] that is physical somewhere in the prior box (Pandora: a_m >= r_p + r_m in R_star
+    units): a = rsum_min * R_star_min [m], M = M_total_max [kg]. The contact period grows as R_star^1.5, so the
+    SMALLEST stellar radius of the prior box gives the lower bound (before 2.2 the callers passed the largest)."""
+    a = rsum_min * R_star_min
     return 2 * math.pi * math.sqrt(a ** 3 / (G * M_total_max)) / DAY
 
 
 def fold_native(per_moon, tau, Omega):
     """canonical native representative of the double cover: Omega in [0, 180),
-    (Omega + 180, tau - 1/2) -> (Omega, tau) (phase + 1/2 <=> tau - 1/2)"""
+    (Omega + 180, tau - 1/2) -> (Omega, tau) (phase + 1/2 <=> tau - 1/2).
+    Valid only for circular moon orbits (ecc_moon = 0) with tau ~ Uniform(0, 1): for e > 0 the light curve is not
+    invariant under this map (the symmetry is then (Omega + 180, w_moon + 180) at fixed tau)."""
     Om = np.mod(Omega, 360.0)
     hi = Om >= 180.0
     tau2 = np.where(hi, np.mod(tau - 0.5, 1.0), tau)

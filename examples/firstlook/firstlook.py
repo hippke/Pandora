@@ -43,7 +43,7 @@ R_SUN = 696_342_000.0
 
 DEFAULT_PRIORS = dict(
     R_star=(0.4 * R_SUN, 1.2 * R_SUN), r_planet=(0.07, 0.11), b_bary=(0.0, 1.0), t0_bary_offset=(-0.05, 0.05),
-    M_planet=(1.5e27, 2.5e27), r_moon=(0.01, 0.07), per_moon_max=50.0, per_moon_lo=0.05, i_moon=(0.0, 180.0),
+    M_planet=(1.5e27, 2.5e27), r_moon=(0.01, 0.07), per_moon_max=50.0, per_moon_lo=None, i_moon=(0.0, 180.0),
     M_moon=(1.0, 1e27 + 1.0), q1=(0.0, 1.0), q2=(0.0, 1.0))
 
 # first-look settings ("A" in README.md: recall 100 % of 166 moons with reference dlnZ >= 8, 0 of 160 no-moon
@@ -160,11 +160,14 @@ class FirstLook:
         self.lo_m, self.span_m = lo, hi - lo
         self.wrapped_m = np.zeros(16, dtype=np.bool_)
         self.wrapped_m[[8, 9, 11]] = True                     # phi_c, delta, Omega (double cover)
-        self.rp = rp = Reparam(pr["per_bary"][0], pr["per_bary"][1], p_max=pr["per_moon_max"], p_lo=pr["per_moon_lo"],
-                               e_c=self.e_c)
-        p_phys = min_physical_period(R_star_max=hi[0], rsum_min=lo[3] + lo[7], M_total_max=hi[6] + hi[13])
+        # cut-off below which every moon of the prior box is inside the planet (smallest R_star: contact period ~ R^1.5)
+        p_phys = min_physical_period(R_star_min=lo[0], rsum_min=lo[3] + lo[7], M_total_max=hi[6] + hi[13])
+        if pr["per_moon_lo"] is None:
+            pr["per_moon_lo"] = 0.6 * p_phys
         if not pr["per_moon_lo"] < p_phys:
             raise ValueError(f"per_moon_lo must be below {p_phys:.4f} d (shortest physical moon period)")
+        self.rp = rp = Reparam(pr["per_bary"][0], pr["per_bary"][1], p_max=pr["per_moon_max"], p_lo=pr["per_moon_lo"],
+                               e_c=self.e_c)
         self.D_m = (lo, self.span_m, self.t0_bary, float(self.e_c), rp.CDF, int(rp.M_MIN), float(rp.Q),
                     float(rp.P_MAX)) + self._tail
         # planet only
