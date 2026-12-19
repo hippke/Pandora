@@ -5,6 +5,8 @@
 [![Documentation](https://img.shields.io/badge/Documentation-%E2%9C%93-blue.svg)](https://pandora-moon.readthedocs.io/en/latest/index.html)
 [![Image](https://img.shields.io/badge/Examples-%E2%9C%93-blue.svg)](https://github.com/hippke/Pandora/tree/main/examples)
 [![Image](https://img.shields.io/badge/arXiv-2205.09410-blue.svg)](https://arxiv.org/abs/2205.09410)
+[![Image](https://img.shields.io/badge/arXiv-2612.24953-blue.svg)](https://arxiv.org/abs/2612.24953)
+[![Image](https://img.shields.io/badge/arXiv-2611.31456-blue.svg)](https://arxiv.org/abs/2611.31456)
 
 > Named after the imaginary 5th moon of the gas giant Polyphemus, orbiting Alpha Centauri A, in the film [Avatar](https://james-camerons-avatar.fandom.com/wiki/Pandora). 
 
@@ -173,5 +175,35 @@ Please cite [Hippke & Heller (2022, A&A)](https://ui.adsabs.harvard.edu/abs/2022
           doi = {10.1051/0004-6361/202243129},
        adsurl = {https://ui.adsabs.harvard.edu/abs/2022A&A...662A..37H},
       adsnote = {Provided by the SAO/NASA Astrophysics Data System}
+}
+```
+
+If you use Pandora 2 (vernier coordinates, the nested sampler and the fast detection test), please also cite [Hippke & Heller (2026), *Exomoon searches in stellar light curves within seconds using vernier coordinates*](https://arxiv.org/abs/2612.24953). The exact three-circle overlap used for planet-moon eclipses is described in [Hippke & Heller (2026), *An exact and fast solution for the common overlap of three disks in mutual transits and eclipses*](https://arxiv.org/abs/2611.31456):
+
+```
+@ARTICLE{2026arXiv261224953H,
+       author = {{Hippke}, Michael and {Heller}, Ren{\'e}},
+        title = "{Exomoon searches in stellar light curves within seconds using vernier coordinates}",
+      journal = {arXiv e-prints},
+         year = 2026,
+        month = dec,
+          eid = {arXiv:2612.24953},
+        pages = {arXiv:2612.24953},
+archivePrefix = {arXiv},
+       eprint = {2612.24953},
+ primaryClass = {astro-ph.EP}
+}
+
+@ARTICLE{2026arXiv261131456H,
+       author = {{Hippke}, Michael and {Heller}, Ren{\'e}},
+        title = "{An exact and fast solution for the common overlap of three disks in mutual transits and eclipses}",
+      journal = {arXiv e-prints},
+         year = 2026,
+        month = nov,
+          eid = {arXiv:2611.31456},
+        pages = {arXiv:2611.31456},
+archivePrefix = {arXiv},
+       eprint = {2611.31456},
+ primaryClass = {astro-ph.EP}
 }
 ```
