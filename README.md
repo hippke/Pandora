@@ -7,6 +7,7 @@
 [![Image](https://img.shields.io/badge/arXiv-2205.09410-blue.svg)](https://arxiv.org/abs/2205.09410)
 [![Image](https://img.shields.io/badge/arXiv-2612.24953-blue.svg)](https://arxiv.org/abs/2612.24953)
 [![Image](https://img.shields.io/badge/arXiv-2611.31456-blue.svg)](https://arxiv.org/abs/2611.31456)
+[![Lean 4](https://img.shields.io/badge/Lean%204-86%20theorems%20verified-brightgreen.svg)](https://github.com/hippke/Pandora/tree/main/lean)
 
 > Named after the imaginary 5th moon of the gas giant Polyphemus, orbiting Alpha Centauri A, in the film [Avatar](https://james-camerons-avatar.fandom.com/wiki/Pandora). 
 
@@ -125,6 +126,9 @@ results["planet"]                                           # the planet-only fi
 - **Files** (`log_dir`) are laid out as in UltraNest: `info/results.json`, `info/post_summary.csv`, `chains/equal_weighted_post.txt`, `chains/weighted_post.npz`, `plots/corner.pdf` (`sampler.plot_corner()`, needs `corner`). The planet-only fit goes to `log_dir/planet/`. Every finished run is stored, so `resume="resume"` continues an interrupted fit; `"subfolder"` (default) or `"overwrite"` start a new one.
 - **Sampler:** `pandoramoon.nss` is a compiled nested slice sampler. It runs independent runs on all cores (`threads=`), merges them and adds runs and longer chains until its error and reproducibility checks pass. The likelihood is compiled once per process (~15 s) and reused for every fit.
 - **Moon orbit:** by default the moon's period and phase are sampled as phases at transit, which removes the comb of period aliases. An exact weight keeps your prior, evidence and posterior unchanged. This needs a `per_moon` prior with an upper bound ≤ the planet period and `tau_moon=Uniform(0, 1)`; otherwise the native parameters are sampled (`moon_phase=False` forces this).
+
+### Formal verification (Lean 4)
+All core mathematical statements underlying Pandora 2—the vernier coordinate bijection and stroboscopic phase invariance, the Jacobian and exact importance-weighted evidence and posterior preservation (for general period priors, with the excluded short-period add-back), the orbit-count coverage and contact-period lower bound, the circular/eccentric orbital symmetries and node–phase double cover, the forward-model culling, binary-search window, eclipse-impossibility, and sparse-$\chi^2$ soundness bounds, plus the Kipping limb-darkening bijection, Horvitz–Thompson thinning unbiasedness, and overlap lens centroid—are machine-verified in Lean 4 (86 theorems, `0` `sorry`, `0` `native_decide`, standard axioms only, built on Mathlib and [TauCeti](https://github.com/TauCetiProject/TauCeti)). See [lean/README.md](lean/README.md) for build and audit instructions and [lean/docs/traceability.md](lean/docs/traceability.md) for the statement-by-statement map and scope boundaries (floating-point margins and analytic flux accuracy are verified by `tests/`).
 
 ### Installation
 Install with `pip install pandoramoon` (videos and plots: `pip install pandoramoon[plots]`; light-curve preparation with wotan: `pip install pandoramoon[search]`). Compatibility has been tested for the latest Python 3.14 (January 2026):

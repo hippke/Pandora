@@ -6,8 +6,8 @@ New moon coordinates (phi_c, delta, u_m) instead of (per_moon, tau):
   per_moon = per_bary / N
   tau      = (t_c / per_moon - phi_c) mod 1,  t_c = t0_bary + t0_bary_offset + e_c per_bary
 with the exact importance weight (Sect. 5.3) that restores the user's prior
-per_moon ~ U(0, p_max], tau ~ U[0, 1):
-  w = (per_bary / p_max) * Q * m (m + 1) / N^2 * [per_bary / N <= p_max]
+per_moon ~ U(0, p_max], tau ~ U[0, 1) on [p_lo, p_max]:
+  w = (per_bary / p_max) * Q * m (m + 1) / N^2 * [p_lo <= per_bary / N <= p_max]
 
 The integer range follows the user's priors (Sect. 5.4):
   m_min = max(1, floor(pb_min / p_max))     pb_min = lower bound of the planet-period prior
@@ -65,7 +65,8 @@ class Reparam:
         CDF = np.cumsum(qm) / Q
         CDF[-1] = 1.0
         P_MAX = float(p_max)
-        self.M_MIN, self.M_MAX, self.Q, self.CDF, self.P_MAX, self.P_LO = M_MIN, M_MAX, Q, CDF, P_MAX, float(p_lo)
+        P_LO = float(p_lo)
+        self.M_MIN, self.M_MAX, self.Q, self.CDF, self.P_MAX, self.P_LO = M_MIN, M_MAX, Q, CDF, P_MAX, P_LO
 
         @njit(cache=False)
         def m_of_u(u):
@@ -88,7 +89,7 @@ class Reparam:
             t_c = t0_bary + t0_off + e_c * per_bary
             x = t_c * N / per_bary - phi_c
             tau = x - math.floor(x)
-            if per_moon > P_MAX:
+            if per_moon > P_MAX or per_moon < P_LO:
                 return per_moon, tau, LOGZERO
             logw = math.log(per_bary / P_MAX * Q * m * (m + 1.0) / (N * N))
             return per_moon, tau, logw
@@ -109,7 +110,7 @@ class Reparam:
         tau = x - np.floor(x)
         with np.errstate(divide="ignore"):
             logw = np.log(per_bary / self.P_MAX * self.Q * m * (m + 1.0) / (N * N))
-        logw = np.where(per_moon > self.P_MAX, LOGZERO, logw)
+        logw = np.where((per_moon > self.P_MAX) | (per_moon < self.P_LO), LOGZERO, logw)
         return per_moon, tau, logw, m
 
     def from_native_vec(self, per_bary, t0_bary, t0_off, per_moon, tau, e_c=None):

@@ -1,0 +1,29 @@
+name = "Pandora"
+version = "0.1.0"
+defaultTargets = ["Pandora"]
+allowNonModules = true
+
+[leanOptions]
+pp.unicode.fun = true
+autoImplicit = false
+relaxedAutoImplicit = false
+weak.linter.mathlibStandardSet = true
+weak.linter.style.header = false
+weak.linter.style.longFile = 1500
+weak.linter.style.longFileDefValue = 1500
+warningAsError = true
+maxSynthPendingDepth = 3
+
+[[require]]
+name = "mathlib"
+scope = "leanprover-community"
+rev = "v4.37.0-rc1"
+
+[[require]]
+name = "TauCeti"
+git = "https://github.com/TauCetiProject/TauCeti.git"
+rev = "d513b84650dd984e737934ea693f6f6a360479be"
+
+[[lean_lib]]
+name = "Pandora"
+globs = ["Pandora.*"]

@@ -634,6 +634,48 @@ def t15(like):
     check(rp["n_ties"] > 300 and 0.1 < rp["tie_bias"] < 0.5 and rs["n_ties"] == 0 and len(w) == 1,
           f"T15 likelihood plateau detected: n_ties {rp['n_ties']}, tie_bias {rp['tie_bias']:.2f} (lnZ error "
           f"{rp['logz'] - 4.13430028315:+.2f}); sloped control n_ties {rs['n_ties']}; warnings {len(w)}")
+    # property test: every moon in the prior box with per_moon < p_lo (circular or eccentric) has exact
+    # planet-only likelihood, and standalone Reparam enforces the p_lo cut identically to sampling._theta
+    from pandoramoon.kernel import pandora_loglike, pandora_loglike_planet
+    from pandoramoon.reparam import Reparam
+    rng = np.random.default_rng(2026)
+    tail = like._tail
+    max_ll_diff = 0.0
+    for _ in range(500):
+        u_q1, u_q2 = rng.uniform(), rng.uniform()
+        sq = math.sqrt(u_q1)
+        u1, u2 = 2.0 * sq * u_q2, sq * (1.0 - 2.0 * u_q2)
+        R_s = rng.uniform(0.4 * R_SUN, 1.2 * R_SUN)
+        pb = rng.uniform(360.25, 370.25)
+        ab = rng.uniform(210.0, 220.0)
+        rp_v = rng.uniform(0.07, 0.11)
+        b_v = rng.uniform(0.0, 1.0)
+        t0_off = rng.uniform(-0.05, 0.05)
+        Mp = rng.uniform(1.5e27, 2.5e27)
+        rm_v = rng.uniform(0.01, 0.07)
+        pm_v = rng.uniform(1e-7, m.p_lo * (1.0 - 1e-9))
+        tau_v = rng.uniform(0.0, 1.0)
+        Om_v = rng.uniform(0.0, 360.0)
+        i_v = rng.uniform(0.0, 180.0)
+        e_v = rng.uniform(0.0, 0.9) if rng.uniform() < 0.5 else 0.0
+        w_v = rng.uniform(0.0, 360.0)
+        Mm = rng.uniform(0.0, 1e27)
+        ll_m = pandora_loglike(
+            u1, u2, R_s, pb, ab, rp_v, b_v, 0.0, 0.0, 11.0, t0_off, Mp,
+            rm_v, pm_v, tau_v, Om_v, i_v, e_v, w_v, Mm,
+            tail[0], tail[1], tail[2], tail[3], tail[4], tail[5], tail[6], tail[7], None, tail[9])
+        ll_p = pandora_loglike_planet(
+            u1, u2, R_s, pb, ab, rp_v, b_v, 0.0, 0.0, 11.0, t0_off, Mp,
+            tail[0], tail[1], tail[2], tail[3], tail[4], tail[5], tail[6], tail[7], None, tail[9])
+        max_ll_diff = max(max_ll_diff, abs(ll_m - ll_p) / max(1.0, abs(ll_p)))
+    rp_cut = Reparam(360.25, 370.25, p_max=50.0, p_lo=m.p_lo, e_c=m.e_c)
+    pm_hi, _, lw_hi = rp_cut.to_native(360.25, 11.0, 0.0, 0.2, 0.99, 1.0 - 1e-12, m.e_c)
+    _, _, lw_hi_vec, _ = rp_cut.to_native_vec(
+        np.array([360.25]), np.array([11.0]), np.array([0.0]),
+        np.array([0.2]), np.array([0.99]), np.array([1.0 - 1e-12]), m.e_c)
+    check(max_ll_diff < 1e-12 and pm_hi < m.p_lo and lw_hi == S.LOGZERO and lw_hi_vec[0] == S.LOGZERO,
+          f"T15 below-p_lo property test (500 prior-box draws, circular + eccentric): max rel. diff = "
+          f"{max_ll_diff:.2e}; Reparam.to_native / to_native_vec reject pm={pm_hi:.5g} < p_lo={m.p_lo:.5g}")
 
 
 if __name__ == "__main__":
