@@ -12,7 +12,7 @@ Both versions must yield perfectly identical results. If you find any difference
 Define data for a model
 -----------------------
 
-.. class:: model_params(params)
+.. class:: model_params()
 
 Star parameters:
 
@@ -97,9 +97,9 @@ Example:
    params.tau_moon = 0.07        # [0..1]
    params.Omega_moon = 0         # [0..360]
    params.i_moon = 80            # [0..360]
-   params.e_moon = 0.9           # [0..1]
+   params.ecc_moon = 0.1         # [0..1)
    params.w_moon = 20            # [deg]
-   params.mass_ratio = 0.05395   # [0..1]
+   params.M_moon = 0.05395 * params.M_planet  # [kg]
 
    # Other model parameters
    params.epochs = 3  # [int]
@@ -118,7 +118,9 @@ Get time grid
 
 For a model comparison, the time series from the real data should be used. For a pure model, Pandora can create a suitable time grid:
 
-.. class:: model_params(params)
+.. class:: time(params)
+
+.. method:: time.grid()
 
 Returns:
 
@@ -138,9 +140,9 @@ Example:
 Evaluate model and obtain lightcurve
 ------------------------------------
 
-.. class:: model.light_curve()
+.. method:: model.light_curve(time)
 
-Parameters: None
+:time: (*array*) Timestamps at which to evaluate the model
 
 Returns:
 
